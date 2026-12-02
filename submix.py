@@ -40,7 +40,8 @@ except ImportError:
 # ---------------------------------------------------------------- 订阅载入
 
 def _fetch(url, timeout=30):
-    req = urllib.request.Request(url, headers={"User-Agent": "submix/1.0"})
+    # 多数机场按 UA 决定返回格式（clash.meta → YAML；未知 UA → 500 或空）
+    req = urllib.request.Request(url, headers={"User-Agent": "clash.meta"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 

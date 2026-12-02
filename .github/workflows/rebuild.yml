@@ -17,6 +17,7 @@ jobs:
       - name: Build normal (MATCH -> airport)
         env:
           FRONT: ${{ secrets.FRONT_URL }}
+          FRONT2: ${{ secrets.FRONT_URL_2 }}
           LAND: ${{ secrets.LAND_URL }}
           DEMOTE: ${{ secrets.DEMOTE_IDS }}
           PIN: ${{ secrets.PIN_LAND }}
@@ -24,6 +25,7 @@ jobs:
           mkdir -p out
           python3 submix.py build \
             --front "$FRONT" \
+            --front "$FRONT2" \
             --land "$LAND" \
             --rules rules/ai-meta.json \
             --pin-land "$PIN" \
@@ -35,12 +37,14 @@ jobs:
       - name: Build all-landing variant (MATCH -> landing)
         env:
           FRONT: ${{ secrets.FRONT_URL }}
+          FRONT2: ${{ secrets.FRONT_URL_2 }}
           LAND: ${{ secrets.LAND_URL }}
           DEMOTE: ${{ secrets.DEMOTE_IDS }}
           PIN: ${{ secrets.PIN_LAND }}
         run: |
           python3 submix.py build \
             --front "$FRONT" \
+            --front "$FRONT2" \
             --land "$LAND" \
             --rules rules/ai-meta.json \
             --pin-land "$PIN" \
