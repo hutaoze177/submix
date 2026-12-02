@@ -39,7 +39,7 @@ except ImportError:
 
 # ---------------------------------------------------------------- 订阅载入
 
-def _fetch(url, timeout=30):
+def _fetch(url, timeout=60):
     # 多数机场按 UA 决定返回格式（clash.meta → YAML；未知 UA → 500 或空）
     req = urllib.request.Request(url, headers={"User-Agent": "clash.meta"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -180,14 +180,23 @@ def build(args):
     front_nodes, land_nodes = [], []
     front_dns = None
     for src in args.front:
-        d, kind = load_source(src)
+        try:
+            d, kind = load_source(src)
+        except Exception as e:
+            # 单个源失败（超时/DNS/鉴权）不应中断整体构建，跳过并告警
+            print(f"  ⚠️ 前置源加载失败，跳过: {src[:70]} ({type(e).__name__})")
+            continue
         px = d.get("proxies") or []
         front_nodes += px
         if front_dns is None and isinstance(d.get("dns"), dict):
             front_dns = d["dns"]
-        print(f"  前置 {src} ({kind}) → {len(px)} 个节点")
+        print(f"  前置 {src[:70]} ({kind}) → {len(px)} 个节点")
     for src in args.land:
-        d, kind = load_source(src)
+        try:
+            d, kind = load_source(src)
+        except Exception as e:
+            print(f"  ⚠️ 落地源加载失败，跳过: {src[:70]} ({type(e).__name__})")
+            continue
         # 落地订阅常自带一组"前置候补"节点，它们不能再挂 dialer-proxy（否则自己指自己）
         excluded = set()
         for g in (d.get("proxy-groups") or []):
