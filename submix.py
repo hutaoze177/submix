@@ -158,6 +158,56 @@ def load_source(src):
     sys.exit(f"无法识别订阅格式：{origin}")
 
 
+# ---------------------------------------------------------------- 回退
+
+FALLBACK_REPO = os.environ.get("SUBMIX_FALLBACK_REPO", "hutaoze177/sub")
+FALLBACK_PATH = os.environ.get("SUBMIX_FALLBACK_PATH", "sub.yaml")
+
+# 本进程是否用过回退（用于产物标记 + 汇总告警）
+_USED_FALLBACK = {"land": False, "count": 0}
+
+
+def _fallback_land_nodes():
+    """落地源全部失效时，从上一版成功产物里切出落地节点。
+
+    背景：落地订阅（如虾蹬）会突然 404 或换域名。此时不应让整个构建失败，
+    而是复用上一次成功产物里的落地节点，机场部分照常更新。
+
+    用 SUB_TOKEN / GH_TOKEN 读私有仓库。任何异常都返回 []，不影响主流程。
+    设 SUBMIX_FALLBACK_LAND=0 可完全关闭此行为。
+    """
+    token = os.environ.get("GH_TOKEN") or os.environ.get("SUB_TOKEN")
+    if not token:
+        print("  \u26a0\ufe0f 回退失败：没有 GH_TOKEN/SUB_TOKEN")
+        return []
+
+    api = f"https://api.github.com/repos/{FALLBACK_REPO}/contents/{FALLBACK_PATH}?ref=main"
+    req = urllib.request.Request(api, headers={
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github.raw+json",
+        "User-Agent": "submix-fallback",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            text = r.read().decode("utf-8", "replace")
+    except Exception as e:
+        print(f"  \u26a0\ufe0f 回退失败：拉上一版产物出错 ({type(e).__name__})")
+        return []
+
+    try:
+        d = yaml.safe_load(text)
+    except Exception:
+        print("  \u26a0\ufe0f 回退失败：上一版产物不是合法 YAML")
+        return []
+
+    if not isinstance(d, dict):
+        return []
+    # 只取带 dialer-proxy 的节点 = 落地
+    nodes = [p for p in (d.get("proxies") or []) if p.get("dialer-proxy")]
+    # 去掉旧的 dialer-proxy，后面会按当前配置重新注入
+    return [{k: v for k, v in p.items() if k != "dialer-proxy"} for p in nodes]
+
+
 # ---------------------------------------------------------------- 合成
 
 def _uniq(nodes):
@@ -212,8 +262,17 @@ def build(args):
 
     if not front_nodes:
         sys.exit("前置订阅里没有节点")
+
+    # 落地源全部失效时回退到上一版产物（落地 404 不应让整个构建失败）
+    if not land_nodes and os.environ.get("SUBMIX_FALLBACK_LAND", "1") != "0":
+        fb = _fallback_land_nodes()
+        if fb:
+            land_nodes = fb
+            _USED_FALLBACK["land"] = True
+            _USED_FALLBACK["count"] = len(fb)
+            print(f"  \u267b\ufe0f 落地源全部失效，回退到上一版产物的 {len(fb)} 个落地节点")
     if not land_nodes:
-        sys.exit("落地订阅里没有节点")
+        sys.exit("落地订阅里没有节点，且无法回退（检查 LAND_URL 或设 SUBMIX_FALLBACK_LAND=0）")
 
     # 前置节点过滤：低倍率诱饵节点带宽差但仍会被 url-test 选中，直接从池里剔除
     drop_kw = []
@@ -340,6 +399,13 @@ def build(args):
     with open(out, "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False, width=4096)
     print(f"\n  输出 {out}：{os.path.getsize(out)} 字节 | 节点 {len(proxies)} | 规则 {len(cfg['rules'])}")
+
+    if _USED_FALLBACK["land"]:
+        # CI 日志里单独起一段，方便一眼看到「这次是回退模式」
+        print("::warning title=落地回退模式::"
+              f"落地源已失效，本次使用上一版产物的 {_USED_FALLBACK['count']} 个落地节点。"
+              "前置节点已正常更新。找到新落地订阅后更新 LAND_URL 即自动恢复。")
+        print(f"  \u26a0\ufe0f 【回退模式】落地 {_USED_FALLBACK['count']} 个节点来自上一版产物，非本次拉取")
     return cfg
 
 
